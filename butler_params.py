@@ -28,3 +28,12 @@ Nfreq = 41
 
 # --- PCB settings ---
 pcb_thickness = 1.54  # mm (for PCBNew; close to 1.6mm with copper layers)
+
+def make_pcb():
+    """Create a PCBNew substrate with standard FR-4 parameters.
+
+    Must be called after em.Simulation() has been created.
+    All PCBNew coordinates are in PCB units (raw mm numbers).
+    """
+    import emerge as em
+    return em.geo.PCBNew(pcb_thickness, mm, material=em.lib.DIEL_FR4)

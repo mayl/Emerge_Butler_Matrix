@@ -2,6 +2,12 @@
 
 This project uses **bd** (beads) for issue tracking. Run `bd onboard` to get started.
 
+## EMerge Manual
+
+The EMerge user manual and a page index are in this directory:
+- `EMerge_user_manual_2_4.pdf` — full manual
+- `manual_index.md` — page index by topic (read this first to find the right pages)
+
 ## Quick Reference
 
 ```bash

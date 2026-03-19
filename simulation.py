@@ -1,76 +1,122 @@
 # -----------------------------------------------------------------------------
-# Parallel plate waveguides
+# Step 1: 50-ohm Microstrip Validation (EMergeHybrid-g5r / EMergeHybrid-41p)
 #
-# In this example we will look at a simple parallel plate transmisison line. The
-# wave propagating inside is a simple constant E-field. This is a typical EM problem
-# taught in electromagnetics that can be simulated in EMerge.
+# A straight quarter-wave microstrip through-line on FR-4 at 2.4 GHz.
+# All dimensions derive from butler_params.py so the design rescales with f0.
+#
+# Expected results at f0:
+#   |S11| << -20 dB  (well-matched input)
+#   |S21| ~ 0 dB     (low-loss through)
+#   arg(S21) ~ -90 deg (quarter-wave phase shift)
 # -----------------------------------------------------------------------------
-
-# The parallel plates will be places in the XZ plane as following
-#
-# Top plate @ y=10mm     -------------------------------------
-#                          y
-#                          ↑ Ey(x,y,z) = 1.0 * exp(-jk₀z)
-#                          └─→ x
-#
-# Bottom plate @ y=-10mm -------------------------------------
-#
-# We start by importing EMerge and Numpy
 
 import emerge as em
 import numpy as np
+import matplotlib.pyplot as plt
+from butler_params import (
+    f0, f_start, f_stop, Nfreq,
+    Z0, mm, make_pcb,
+)
 
-# We define mm to be 0.001 meters as EMerge uses normal SI units
-mm = 0.001
+# ---------------------------------------------------------------------------
+# Simulation object (must be created before any geometry)
+# ---------------------------------------------------------------------------
+model = em.Simulation('Microstrip50ohm')
 
-# Then we create our simulation object
-model = em.Simulation('ParallelPlates')
+# ---------------------------------------------------------------------------
+# PCB substrate
+# All PCBNew dimensions are in PCB units (raw mm numbers, e.g. 3.0 means 3 mm).
+# pcb.calc returns PCB-unit values; butler_params metres must be divided by mm.
+# ---------------------------------------------------------------------------
+pcb = make_pcb()
+
+# Trace width and quarter-wave length in PCB units (mm as raw numbers)
+w50      = pcb.calc.z0(Z0, layer=-1)           # ~3.0  (mm)
+L_quarter = pcb.calc.microstrip.quarter_wave(f0)  # ~17.9 (mm)
+
+# ---------------------------------------------------------------------------
+# Microstrip geometry: straight through-line, ports stored at both ends
+# ---------------------------------------------------------------------------
+(
+    pcb.new(0.0, 0, w50, direction=(1, 0))
+       .store('p1')
+       .straight(L_quarter)
+       .store('p2')
+)
+
+# ---------------------------------------------------------------------------
+# Generate PCB solid and surrounding air box (10 mm headroom above trace)
+# ---------------------------------------------------------------------------
+pcb.compile_paths()
+pcb.determine_bounds(leftmargin=2, rightmargin=2, topmargin=8, bottommargin=8)
+pcb.plane(z=pcb.z(0))   # full ground plane on bottom copper layer
+pcb.generate_pcb()
+pcb.generate_air(height=10)
+
+# ---------------------------------------------------------------------------
+# Ports — must be created before commit_geometry so they are meshed
+# ---------------------------------------------------------------------------
+face_p1 = pcb.modal_port('p1', height=10)
+face_p2 = pcb.modal_port('p2', height=10)
+
+# ---------------------------------------------------------------------------
+# Simulate
+# ---------------------------------------------------------------------------
+model.commit_geometry()
 model.set_solver(em.EMSolver.UMFPACK)
 
-# Parallel plate transmision lines are infinitely big. To model a finite volume we have to use the appropriate boundary conditions
-# We will simulate a wave at 10GHz so we dimension it appropriately as a box of 20mm wide, 20mm deep and 50mm long.
-box = em.geo.Box(20*mm, 20*mm, 50*mm, position=(-10*mm, -10*mm, 0))
+p1 = model.mw.bc.ModalPort(face_p1, 1, modetype='TEM')
+p2 = model.mw.bc.ModalPort(face_p2, 2, modetype='TEM')
 
-# As the box is all we need, we will say that we stop with our modelling so we can proceed
-model.commit_geometry()
-
-# Before we can generate the mesh we have to set a simulation frequency (range)
-model.mw.set_frequency(10e9)
-# Then we can generate the mesh
+model.mw.set_frequency(np.linspace(f_start, f_stop, Nfreq))
 model.generate_mesh()
-# And view the output
-model.view()
-
-# We will use a User defined port mode. In our case the E-field of a prallel plate transmission line is easy because its just a constant Ey=1.0
-def Ey_field(k0, x, y, z):
-    # We have to return ones_like(x) and not 1.0 because we need an array of 1.0 values, not a single one.
-    return np.ones_like(x)
-
-# We create the ports at the bottom and top. We will call the bottom face port 1 and the top 2.
-# EMerge also needs the out of plane propagation constant as a function of k0 but it assumes kz=k0 by default.
-
-p1 = model.mw.bc.UserDefinedPort(box.bottom, 1, Ey = Ey_field)
-p2 = model.mw.bc.UserDefinedPort(box.top, 2, Ey = Ey_field)
-
-# We will set the left and right side of the environment as PMC to prevent the tangential E-field from being 0.
-# We can simply add the left and right box side selections together.
-model.mw.bc.PMC(box.left + box.right)
-
-# Finally we can just run the simulation
 data = model.mw.run_sweep()
 
-# Here we create a 3D view. First we add the box as an object to be displayed.
-model.display.add_object(box)
-# To create a good animation plot we use method chianing to build our cutplane.
-# The first .animate() call will toggle on an animation.
-# Then we add a surface plot. We use the first field solution (and only one) and use the cutplane() method
-# to easily compute the solution on a regular grid defined as a cutplane. From this solution we need the
-# X, Y, and Z coordinates and the field amplitude. THis is what the .scalar() function returns.
-# We return a complex valued field because then we can actually animate it.
-# We set symmetrize true to make sure the color range goes from -val to +val
-model.display.animate().add_field(data.field[0].cutplane(1*mm, y=0).scalar('Ey','complex'), symmetrize=True)
-# With these two plots we can show the field mode that we created.
-model.display.add_portmode(p1, k0=data.field[0].k0)
-model.display.add_portmode(p2, k0=data.field[0].k0)
-# Finally we display our animation.
-model.display.show()
+# ---------------------------------------------------------------------------
+# Post-processing
+# ---------------------------------------------------------------------------
+freqs = np.linspace(f_start, f_stop, Nfreq) / 1e9   # GHz
+
+S11 = data.scalar.grid.S(1, 1)
+S21 = data.scalar.grid.S(2, 1)
+
+S11_dB = 20 * np.log10(np.abs(S11))
+S21_dB = 20 * np.log10(np.abs(S21))
+S21_deg = np.angle(S21, deg=True)
+
+idx_f0 = np.argmin(np.abs(freqs - f0 / 1e9))
+print(f"At f0 = {f0/1e9:.2f} GHz:")
+print(f"  S11 = {S11_dB[idx_f0]:.1f} dB")
+print(f"  S21 = {S21_dB[idx_f0]:.2f} dB")
+print(f"  arg(S21) = {S21_deg[idx_f0]:.1f} deg")
+print(f"  Trace width w50 = {w50:.3f} mm")
+print(f"  Quarter-wave length = {L_quarter:.3f} mm")
+
+# ---------------------------------------------------------------------------
+# Plot
+# ---------------------------------------------------------------------------
+fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(7, 6), sharex=True)
+
+ax1.plot(freqs, S11_dB, label='S11')
+ax1.plot(freqs, S21_dB, label='S21')
+ax1.axvline(f0 / 1e9, color='k', linestyle='--', linewidth=0.8, label='f0')
+ax1.set_ylabel('Magnitude (dB)')
+ax1.set_ylim(-40, 2)
+ax1.legend()
+ax1.grid(True)
+ax1.set_title('50-ohm Microstrip Through-Line')
+
+ax2.plot(freqs, S21_deg, color='tab:green', label='arg(S21)')
+ax2.axvline(f0 / 1e9, color='k', linestyle='--', linewidth=0.8)
+ax2.axhline(-90, color='gray', linestyle=':', linewidth=0.8, label='-90°')
+ax2.set_ylabel('Phase (deg)')
+ax2.set_xlabel('Frequency (GHz)')
+ax2.legend()
+ax2.grid(True)
+
+plt.tight_layout()
+plt.savefig('microstrip_sparams.png', dpi=150)
+plt.show()
+
+data.scalar.grid.export_touchstone('microstrip_50ohm.s2p', Z0ref=50)
+print("Saved: microstrip_50ohm.s2p, microstrip_sparams.png")
