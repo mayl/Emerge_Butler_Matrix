@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(find /home/larry/projects/claude/EMergeHybrid -type f -name *.pdf)",
+      "WebFetch(domain:github.com)",
+      "WebSearch",
+      "Bash(nix flake:*)",
+      "Bash(nix eval:*)",
+      "Bash(git add:*)",
+      "Bash(nix develop:*)"
+    ]
+  }
+}
