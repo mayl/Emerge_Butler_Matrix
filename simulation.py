@@ -47,9 +47,9 @@ L_quarter = pcb.calc.microstrip.quarter_wave(f0)  # ~17.9 (mm)
 # ---------------------------------------------------------------------------
 # Generate PCB solid and surrounding air box (10 mm headroom above trace)
 # ---------------------------------------------------------------------------
-pcb.compile_paths()
+trace_geo = pcb.compile_paths(merge=True)
 pcb.determine_bounds(leftmargin=2, rightmargin=2, topmargin=8, bottommargin=8)
-pcb.plane(z=pcb.z(0))   # full ground plane on bottom copper layer
+ground_plane = pcb.plane(z=pcb.z(0))   # full ground plane on bottom copper layer
 pcb.generate_pcb()
 pcb.generate_air(height=10)
 
@@ -66,7 +66,10 @@ model.commit_geometry()
 model.set_solver(em.EMSolver.UMFPACK)
 
 p1 = model.mw.bc.ModalPort(face_p1, 1, modetype='TEM')
+p1.set_terminals(positive=trace_geo, negative=ground_plane)
+
 p2 = model.mw.bc.ModalPort(face_p2, 2, modetype='TEM')
+p2.set_terminals(positive=trace_geo, negative=ground_plane)
 
 model.mw.set_frequency(np.linspace(f_start, f_stop, Nfreq))
 model.generate_mesh()
@@ -95,7 +98,13 @@ print(f"  Quarter-wave length = {L_quarter:.3f} mm")
 # ---------------------------------------------------------------------------
 # Plot
 # ---------------------------------------------------------------------------
-fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(7, 6), sharex=True)
+import matplotlib.gridspec as gridspec
+
+fig = plt.figure(figsize=(12, 6))
+gs = gridspec.GridSpec(2, 2, figure=fig, wspace=0.35)
+ax1 = fig.add_subplot(gs[0, 0])
+ax2 = fig.add_subplot(gs[1, 0], sharex=ax1)
+ax_s = fig.add_subplot(gs[:, 1], aspect='equal')
 
 ax1.plot(freqs, S11_dB, label='S11')
 ax1.plot(freqs, S21_dB, label='S21')
@@ -113,6 +122,50 @@ ax2.set_ylabel('Phase (deg)')
 ax2.set_xlabel('Frequency (GHz)')
 ax2.legend()
 ax2.grid(True)
+
+# --- Smith chart (S11) ---
+theta = np.linspace(0, 2 * np.pi, 300)
+kw_grid = dict(color='#aaaaaa', linewidth=0.6)
+
+# Outer boundary and real axis
+ax_s.plot(np.cos(theta), np.sin(theta), 'k', linewidth=1.0)
+ax_s.axhline(0, xmin=0, xmax=1, **kw_grid)
+
+# Constant-resistance circles: centre (r/(1+r), 0), radius 1/(1+r)
+for r in (0.5, 1.0, 2.0, 5.0):
+    cx, rad = r / (1 + r), 1 / (1 + r)
+    ax_s.plot(cx + rad * np.cos(theta), rad * np.sin(theta), **kw_grid)
+
+# Constant-reactance arcs: centre (1, 1/x), radius 1/|x|, clipped to unit circle
+for x in (0.5, 1.0, 2.0, 5.0):
+    for sign in (1, -1):
+        cx, cy, rad = 1.0, sign / x, 1 / x
+        t = np.linspace(0, 2 * np.pi, 1000)
+        px, py = cx + rad * np.cos(t), cy + rad * np.sin(t)
+        mask = px ** 2 + py ** 2 <= 1.0 + 1e-6
+        segs = np.where(np.diff(mask.astype(int)))[0]
+        segments = np.split(np.column_stack([px, py]), segs + 1)
+        for seg in segments:
+            m = seg[:, 0] ** 2 + seg[:, 1] ** 2 <= 1.0 + 1e-6
+            if m.any():
+                ax_s.plot(seg[m, 0], seg[m, 1], **kw_grid)
+
+# S11 trace coloured by frequency
+sc = ax_s.scatter(S11.real, S11.imag, c=freqs, cmap='plasma',
+                  s=8, zorder=3, label='S11')
+# Mark f0
+ax_s.plot(S11[idx_f0].real, S11[idx_f0].imag, 'k*', markersize=9,
+          zorder=4, label=f'f0 = {f0/1e9:.1f} GHz')
+fig.colorbar(sc, ax=ax_s, label='Frequency (GHz)', fraction=0.046, pad=0.04)
+
+ax_s.set_xlim(-1.15, 1.15)
+ax_s.set_ylim(-1.15, 1.15)
+ax_s.set_title('Smith Chart — S11')
+ax_s.set_xlabel('Re(Γ)')
+ax_s.set_ylabel('Im(Γ)')
+ax_s.legend(fontsize=8, loc='lower right')
+ax_s.set_axis_off()
+ax_s.plot([-1, 1], [0, 0], **kw_grid)   # full real axis
 
 plt.tight_layout()
 plt.savefig('microstrip_sparams.png', dpi=150)

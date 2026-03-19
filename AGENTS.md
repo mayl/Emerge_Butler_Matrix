@@ -8,6 +8,17 @@ The EMerge user manual and a page index are in this directory:
 - `EMerge_user_manual_2_4.pdf` — full manual
 - `manual_index.md` — page index by topic (read this first to find the right pages)
 
+## Running Simulations
+
+**`emerge` is only available inside the Nix devshell.** Never run `python simulation.py` directly — it will fail with `ModuleNotFoundError: No module named 'emerge'`.
+
+```bash
+nix develop --command python simulation.py   # non-interactive (agent-safe)
+nix develop      # enter devshell interactively, then: python simulation.py
+```
+
+Note: `nix run` copies only `simulation.py` into the store — `butler_params` won't be found. Use `nix develop --command` instead.
+
 ## Quick Reference
 
 ```bash
