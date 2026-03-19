@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "server",
+  "dolt_database": "EMergeHybrid",
+  "project_id": "16384266-67f1-47d9-bbd5-0b544a1496e4"
+}
