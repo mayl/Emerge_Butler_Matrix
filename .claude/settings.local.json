@@ -7,7 +7,9 @@
       "Bash(nix flake:*)",
       "Bash(nix eval:*)",
       "Bash(git add:*)",
-      "Bash(nix develop:*)"
+      "Bash(nix develop:*)",
+      "Bash(find /nix/store/ajnrz52carzxli9ski47qy5mcbhq59d9-emerge-env/lib/python3.11/site-packages/emerge -type f -name *.py ! -path *__pycache__*)",
+      "Bash(find /nix/store/ajnrz52carzxli9ski47qy5mcbhq59d9-emerge-env/lib/python3.11/site-packages/emerge -type f ! -path *__pycache__*)"
     ]
   }
 }
