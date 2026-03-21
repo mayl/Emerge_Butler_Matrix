@@ -51,10 +51,12 @@
 - `.store('name')` saves current position for port retrieval later
 - `pcb.modal_port('name')` → face → `model.mw.bc.ModalPort(face, N, modetype='TEM')`
 
-### S-parameters
+### S-parameters and port impedance
 - `fdata.scalar.grid.freq` — frequency array
-- `fdata.scalar.grid.S(i,j)` — complex S-param array
+- `fdata.scalar.grid.S(i,j)` — complex S-param array (normalised to modal port Zc — **not** a fixed reference)
+- `fdata.scalar.grid.Z0` — **undocumented** per-port characteristic impedance; use `float(gridded.Z0.ravel()[0].real)` for port 1
 - `fdata.scalar.grid.export_touchstone('file.s2p', Z0ref=50)`
+- **Warning:** TEM modal ports self-normalise S-params to the actual trace Zc. Never extract Zc from S-parameters — S11 will always be ~0. Use `gridded.Z0` instead.
 
 ### Simulation order (p.20)
 1. `em.Simulation(name)` — must be first (initializes Gmsh)

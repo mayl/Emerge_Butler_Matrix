@@ -26,8 +26,8 @@ quarter_wave = lambda_g / 4               # Quarter wavelength (~17.9 mm)
 quarter_wave_em = 15.905                  # mm (PCB units, for use in PCBNew routing)
 
 # EM-validated 50-ohm trace width (optimised in simulation.py to Zc=50 ohm at f0)
-# Analytic estimate was 2.965 mm; EM gives 3.612 mm (Zc=49.3 ohm, S11=-29.5 dB)
-w50_em = 3.612                            # mm (PCB units, for use in PCBNew routing)
+# Analytic estimate was 2.965 mm; EM gives 2.7529 mm (Zc=50.00 ohm, S11=-28.1 dB, mesh=w/4)
+w50_em = 2.7529                            # mm (PCB units, for use in PCBNew routing)
 
 # --- Frequency sweep settings ---
 f_start = 1.8e9

@@ -8,6 +8,21 @@ The EMerge user manual and a page index are in this directory:
 - `EMerge_user_manual_2_4.pdf` — full manual
 - `manual_index.md` — page index by topic (read this first to find the right pages)
 
+## Undocumented API Notes
+
+### Modal port characteristic impedance (`gridded.Z0`)
+
+`gridded.Z0` (on the scalar grid returned by `run_sweep()`) gives the per-port characteristic impedance computed during the modal analysis. **This is not documented in the manual.**
+
+```python
+data    = sim.mw.run_sweep()
+gridded = data.scalar.slice_set(-1).grid
+zc      = float(gridded.Z0.ravel()[0].real)   # port 1 Zc in ohms
+```
+
+- `gridded.Z0` shape is `(n_ports,)` for a single-frequency run and `(1, n_ports)` for a multi-frequency sweep — use `.ravel()[0]` to handle both.
+- **Do not extract Zc from S-parameters** for modal ports. TEM modal ports self-normalise S-parameters to the actual trace Zc, so S11 ≈ 0 regardless of trace width — the S-param formula always returns ~Z_ref and is useless for impedance measurement.
+
 ## Running Simulations
 
 **`emerge` is only available inside the Nix devshell.** Never run `python simulation.py` directly — it will fail with `ModuleNotFoundError: No module named 'emerge'`.

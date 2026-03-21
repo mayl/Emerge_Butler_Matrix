@@ -82,7 +82,7 @@ def build_and_run(L, w, run_freqs, short_p2=False, sim=None, amr=args.amr, _sim_
 
     sim.mw.set_frequency(run_freqs)
 
-    sim.mesher.set_boundary_size(trace_geo, (w / 24) * mm, growth_rate=5)
+    sim.mesher.set_boundary_size(trace_geo, (w / 4) * mm, growth_rate=3)
 
     sim.generate_mesh()
     if amr:
@@ -129,18 +129,20 @@ elif args.optimize_width is not None:
     model.opt.method = 'COBYQA'
 
     freqs_opt = np.array([f0])
+    best_w, best_err = w_init, float('inf')
 
     for (w,) in model.opt.run(args.opt_steps):
         data, trace_geo, ground_plane = build_and_run(L_quarter, w, freqs_opt, sim=model)
         gridded  = data.scalar.slice_set(-1).grid
-        s11      = gridded.S(1, 1).item()
-        s21      = gridded.S(2, 1).item()
-        zc       = (Z0 * np.sqrt(((1 + s11)**2 - s21**2) / ((1 - s11)**2 - s21**2))).real
+        zc       = float(gridded.Z0.ravel()[0].real)   # port 1 modal Zc
         zc_err   = (zc - target_zc) ** 2
+        if zc_err < best_err:
+            best_w, best_err = w, zc_err
         print(f"  w={w:.4f} mm  →  Zc={zc:.3f} ohm  (err={abs(zc - target_zc):.3f} ohm)")
         model.opt.update(zc_err)
 
-    # Final full sweep with optimised width — fresh simulation to avoid stale geometry state
+    # Final full sweep with best width found — fresh simulation to avoid stale geometry state
+    w = best_w
     print(f"\nRunning full sweep with optimised w={w:.4f} mm ...")
     data, trace_geo, ground_plane = build_and_run(L_quarter, w, freqs, short_p2=args.short_p2, amr=args.amr)
 
@@ -166,9 +168,7 @@ S11     = gridded.S(1, 1)
 S11_dB  = 20 * np.log10(np.abs(S11))
 
 S21     = gridded.S(2, 1) if not args.short_p2 else None
-s11_f0  = S11[idx_f0]
-s21_f0  = S21[idx_f0] if S21 is not None else 0.0
-zc_meas = Z0 * np.sqrt(((1 + s11_f0)**2 - s21_f0**2) / ((1 - s11_f0)**2 - s21_f0**2))
+zc_meas = float(gridded.Z0.ravel()[0].real)   # port 1 modal Zc
 
 print(f"\nResult at f0 = {f0/1e9:.2f} GHz:")
 print(f"  L_quarter = {L_quarter:.4f} mm  |  w = {w:.4f} mm")
@@ -187,11 +187,13 @@ else:
 # ---------------------------------------------------------------------------
 # Plot
 # ---------------------------------------------------------------------------
-fig = plt.figure(figsize=(12, 6))
-gs  = gridspec.GridSpec(2, 2, figure=fig, wspace=0.35)
+fig = plt.figure(figsize=(12, 8))
+gs  = gridspec.GridSpec(3, 2, figure=fig, wspace=0.35, hspace=0.45,
+                        height_ratios=[3, 3, 1])
 ax1 = fig.add_subplot(gs[0, 0])
 ax2 = fig.add_subplot(gs[1, 0], sharex=ax1)
-ax_s = fig.add_subplot(gs[:, 1], aspect='equal')
+ax_s = fig.add_subplot(gs[0:2, 1], aspect='equal')
+ax_t = fig.add_subplot(gs[2, :])
 
 title_suffix = ' [P2 shorted]' if args.short_p2 else ' (optimised)'
 ax1.plot(freqs_GHz, S11_dB, label='S11')
@@ -251,6 +253,34 @@ ax_s.set_xlabel('Re(Γ)')
 ax_s.set_ylabel('Im(Γ)')
 ax_s.legend(fontsize=8, loc='lower right')
 ax_s.set_axis_off()
+
+# --- Results table ---
+if not args.short_p2:
+    col_labels = ['f₀ (GHz)', 'L_quarter (mm)', 'w (mm)', 'S11 (dB)', 'Zc (Ω)', 'S21 (dB)', 'arg(S21) (°)']
+    col_values = [
+        f'{f0/1e9:.2f}',
+        f'{L_quarter:.4f}',
+        f'{w:.4f}',
+        f'{S11_dB[idx_f0]:.1f}',
+        f'{zc_meas:.3f}',
+        f'{S21_dB[idx_f0]:.2f}',
+        f'{S21_deg[idx_f0]:.2f}',
+    ]
+else:
+    col_labels = ['f₀ (GHz)', 'L_quarter (mm)', 'w (mm)', 'S11 (dB)', 'Zc (Ω)', 'arg(S11) (°)']
+    col_values = [
+        f'{f0/1e9:.2f}',
+        f'{L_quarter:.4f}',
+        f'{w:.4f}',
+        f'{S11_dB[idx_f0]:.1f}',
+        f'{zc_meas:.3f}',
+        f'{S11_deg[idx_f0]:.2f}',
+    ]
+ax_t.axis('off')
+tbl = ax_t.table(cellText=[col_values], colLabels=col_labels, loc='center', cellLoc='center')
+tbl.auto_set_font_size(False)
+tbl.set_fontsize(9)
+tbl.scale(1, 1.6)
 
 plt.tight_layout()
 plt.savefig('microstrip_sparams.png', dpi=150)
