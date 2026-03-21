@@ -16,12 +16,13 @@ from butler_params import (
 )
 
 parser = argparse.ArgumentParser()
-parser.add_argument('--optimize', action='store_true', help='Optimise L_quarter for -90 deg phase at f0')
-parser.add_argument('--optimize-width', action='store_true', help='Optimise trace width for Z0=50 ohm at f0')
+parser.add_argument('--optimize-length', action='store_true', help='Optimise L_quarter for -90 deg phase at f0')
+parser.add_argument('--optimize-width', nargs='?', const=True, default=None, metavar='Z0', type=float, help='Optimise trace width for target Z0 (default: 50 ohms)')
 parser.add_argument('--w-init', type=float, default=None, metavar='MM', help='Starting trace width for --optimize-width (mm, default: analytic w50)')
 parser.add_argument('--short-p2', action='store_true', help='Apply PEC short circuit to port 2 face (1-port sim)')
 parser.add_argument('--show-mesh', action='store_true', help='Generate and display mesh for default geometry then exit')
 parser.add_argument('--amr', action='store_true', help='Use adaptive mesh refinement instead of a fixed mesh')
+parser.add_argument('--opt-steps', type=int, default=20, metavar='N', help='Number of optimizer iterations (default: 20)')
 args = parser.parse_args()
 
 # ---------------------------------------------------------------------------
@@ -40,14 +41,16 @@ idx_f0    = np.argmin(np.abs(freqs - f0))
 model = em.Simulation('Microstrip50ohm_opt')
 
 
-def build_and_run(L, w, run_freqs, short_p2=False, sim=None, amr=False):
+def build_and_run(L, w, run_freqs, short_p2=False, sim=None, amr=args.amr, _sim_name='Microstrip50ohm'):
     """Build geometry for trace width w (mm) and length L (mm), run at run_freqs (Hz array).
 
     If sim is None a fresh em.Simulation is created internally (use for scipy loops).
     Pass the shared model object when using model.opt (EMerge optimizer).
     """
     if sim is None:
-        sim = em.Simulation('Microstrip50ohm')
+        sim = em.Simulation(_sim_name)
+    else:
+        sim.reset(geometry=True, physics=True, mesh=True)
     pcb = make_pcb()
     (
         pcb.new(0.0, 0, w, direction=(1, 0))
@@ -56,7 +59,8 @@ def build_and_run(L, w, run_freqs, short_p2=False, sim=None, amr=False):
            .store('p2')
     )
     trace_geo = pcb.compile_paths(merge=True)
-    pcb.determine_bounds(leftmargin=2, rightmargin=2, topmargin=8, bottommargin=8)
+    margin_y = max(8, int(2 * w) + 3)  # must be > 2*w to avoid degenerate fragment faces
+    pcb.determine_bounds(leftmargin=2, rightmargin=2, topmargin=margin_y, bottommargin=margin_y)
     ground_plane = pcb.plane(z=pcb.z(0))
     pcb.generate_pcb()
     pcb.generate_air(height=10)
@@ -78,48 +82,62 @@ def build_and_run(L, w, run_freqs, short_p2=False, sim=None, amr=False):
 
     sim.mw.set_frequency(run_freqs)
 
-    sim.mesher.set_boundary_size(trace_geo, (w / 12) * mm, growth_rate=10)
+    sim.mesher.set_boundary_size(trace_geo, (w / 24) * mm, growth_rate=5)
 
     sim.generate_mesh()
     if amr:
-        sim.adaptive_mesh_refinement()
+        # _reset_mesh() is called inside adaptive_mesh_refinement() just before each
+        # internal generate_mesh(True).  Something during _run_adaptive_mesh() clears
+        # _CALC_INTERFACE._ifobj (EMerge's geometry interface singleton), so we patch
+        # _reset_mesh to re-sign-on the sim state afterwards, restoring _ifobj before
+        # the next generate_mesh(True) call.
+        _orig_reset_mesh = sim._reset_mesh
+        def _reset_mesh_and_sign_on():
+            _orig_reset_mesh()
+            sim.state.sign_on()
+        sim._reset_mesh = _reset_mesh_and_sign_on
+        try:
+            sim.adaptive_mesh_refinement()
+        finally:
+            sim._reset_mesh = _orig_reset_mesh
     data = sim.mw.run_sweep()
     return data, trace_geo, ground_plane
 
 
-if args.optimize:
+if args.optimize_length:
     L_quarter_init = _pcb0.calc.microstrip.quarter_wave(f0)
     print(f"Optimising L_quarter (initial={L_quarter_init:.4f} mm, target: arg(S21)=-90 deg at {f0/1e9:.2f} GHz)")
 
     model.opt.add_param('L_quarter', L_quarter_init, (L_quarter_init * 0.75, L_quarter_init * 1.25))
     model.opt.method = 'Powell'
 
-    for (L_quarter,) in model.opt.run(20):
+    for (L_quarter,) in model.opt.run(args.opt_steps):
         data, trace_geo, ground_plane = build_and_run(L_quarter, w50, freqs, short_p2=args.short_p2, sim=model)
         gridded  = data.scalar.slice_set(-Nfreq).grid
         phase    = np.angle(gridded.S(2, 1)[idx_f0], deg=True)
-        phase_err = abs(phase + 90.0)
-        print(f"  L={L_quarter:.4f} mm  →  arg(S21)={phase:.2f} deg  (err={phase_err:.2f} deg)")
+        phase_err = (phase + 90.0) ** 2
+        print(f"  L={L_quarter:.4f} mm  →  arg(S21)={phase:.2f} deg  (err={abs(phase + 90.0):.2f} deg)")
         model.opt.update(phase_err)
 
-elif args.optimize_width:
+elif args.optimize_width is not None:
     L_quarter = quarter_wave_em
+    target_z0 = float(args.optimize_width) if args.optimize_width != True else Z0
     w_init = args.w_init if args.w_init is not None else w50
-    print(f"Optimising trace width for Z0={Z0} ohm at {f0/1e9:.2f} GHz (initial={w_init:.4f} mm)")
+    print(f"Optimising trace width for Z0={target_z0} ohm at {f0/1e9:.2f} GHz (initial={w_init:.4f} mm)")
 
-    model.opt.add_param('w', w_init, (w_init * 0.5, w_init * 1.5))
-    model.opt.method = 'Powell'
+    model.opt.add_param('w', w_init, (w_init * 0.5, w_init * 2.5))
+    model.opt.method = 'COBYQA'
 
-    freqs_opt = np.array([f0 * 0.99, f0, f0 * 1.01])
+    freqs_opt = np.array([f0])
 
-    for (w,) in model.opt.run(20):
+    for (w,) in model.opt.run(args.opt_steps):
         data, trace_geo, ground_plane = build_and_run(L_quarter, w, freqs_opt, sim=model)
-        gridded  = data.scalar.slice_set(-3).grid
-        s11      = gridded.S(1, 1)[1]
-        s21      = gridded.S(2, 1)[1]
-        zc       = Z0 * np.sqrt(((1 + s11)**2 - s21**2) / ((1 - s11)**2 - s21**2))
-        zc_err   = abs(zc - Z0)
-        print(f"  w={w:.4f} mm  →  Zc={zc:.3f} ohm  (err={zc_err:.3f} ohm)")
+        gridded  = data.scalar.slice_set(-1).grid
+        s11      = gridded.S(1, 1).item()
+        s21      = gridded.S(2, 1).item()
+        zc       = (Z0 * np.sqrt(((1 + s11)**2 - s21**2) / ((1 - s11)**2 - s21**2))).real
+        zc_err   = (zc - target_z0) ** 2
+        print(f"  w={w:.4f} mm  →  Zc={zc:.3f} ohm  (err={abs(zc - target_z0):.3f} ohm)")
         model.opt.update(zc_err)
 
     # Final full sweep with optimised width — fresh simulation to avoid stale geometry state
@@ -150,7 +168,7 @@ S11_dB  = 20 * np.log10(np.abs(S11))
 S21     = gridded.S(2, 1) if not args.short_p2 else None
 s11_f0  = S11[idx_f0]
 s21_f0  = S21[idx_f0] if S21 is not None else 0.0
-zc_meas = Z0 * np.sqrt(((1 + s11_f0)**2 - s21_f0**2) / ((1 - s11_f0**2) - s21_f0**2))
+zc_meas = Z0 * np.sqrt(((1 + s11_f0)**2 - s21_f0**2) / ((1 - s11_f0)**2 - s21_f0**2))
 
 print(f"\nResult at f0 = {f0/1e9:.2f} GHz:")
 print(f"  L_quarter = {L_quarter:.4f} mm  |  w = {w:.4f} mm")
