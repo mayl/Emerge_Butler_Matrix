@@ -121,9 +121,9 @@ if args.optimize_length:
 
 elif args.optimize_width is not None:
     L_quarter = quarter_wave_em
-    target_z0 = float(args.optimize_width) if args.optimize_width != True else Z0
+    target_zc = float(args.optimize_width) if args.optimize_width != True else Z0
     w_init = args.w_init if args.w_init is not None else w50
-    print(f"Optimising trace width for Z0={target_z0} ohm at {f0/1e9:.2f} GHz (initial={w_init:.4f} mm)")
+    print(f"Optimising trace width for Z0={target_zc} ohm at {f0/1e9:.2f} GHz (initial={w_init:.4f} mm)")
 
     model.opt.add_param('w', w_init, (w_init * 0.5, w_init * 2.5))
     model.opt.method = 'COBYQA'
@@ -136,8 +136,8 @@ elif args.optimize_width is not None:
         s11      = gridded.S(1, 1).item()
         s21      = gridded.S(2, 1).item()
         zc       = (Z0 * np.sqrt(((1 + s11)**2 - s21**2) / ((1 - s11)**2 - s21**2))).real
-        zc_err   = (zc - target_z0) ** 2
-        print(f"  w={w:.4f} mm  →  Zc={zc:.3f} ohm  (err={abs(zc - target_z0):.3f} ohm)")
+        zc_err   = (zc - target_zc) ** 2
+        print(f"  w={w:.4f} mm  →  Zc={zc:.3f} ohm  (err={abs(zc - target_zc):.3f} ohm)")
         model.opt.update(zc_err)
 
     # Final full sweep with optimised width — fresh simulation to avoid stale geometry state
